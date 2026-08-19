@@ -1,0 +1,82 @@
+[
+  {
+    "user_id": "9f7b18645da64801b7013ad995dfb63c",
+    "game_state": {
+      "cookies": 14.401070833206177,
+      "clicks": 27,
+      "cps": 1,
+      "multiplier": 1,
+      "upgrades": {
+        "grandma": 1,
+        "robot": 0,
+        "factory": 0,
+        "alien": 0,
+        "lucky_67": false,
+        "golden_cookie": false,
+        "multiplier_x2": false
+      },
+      "lucky_67_active": false,
+      "lucky_67_multiplier": 1,
+      "last_tick": 1787140286.3286912,
+      "achievements": [
+        "first_click"
+      ],
+      "player_name": null,
+      "player_emoji": "🎮",
+      "session_start": 1787139549.1313648
+    },
+    "last_updated": "2026-08-19T11:51:26.957757"
+  },
+  {
+    "user_id": "0b2979ec80f84ddfb984500b1740610a",
+    "game_state": {
+      "cookies": 0,
+      "clicks": 0,
+      "cps": 0,
+      "multiplier": 1,
+      "upgrades": {
+        "grandma": 0,
+        "robot": 0,
+        "factory": 0,
+        "alien": 0,
+        "lucky_67": false,
+        "golden_cookie": false,
+        "multiplier_x2": false
+      },
+      "lucky_67_active": false,
+      "lucky_67_multiplier": 1,
+      "last_tick": 1787140014.4613264,
+      "achievements": [],
+      "player_name": null,
+      "player_emoji": "🎮",
+      "session_start": 1787140014.4613264
+    },
+    "last_updated": "2026-08-19T11:46:54.462555"
+  },
+  {
+    "user_id": "b9e44ecf2ca5406a96e9960616568f37",
+    "game_state": {
+      "cookies": 0,
+      "clicks": 0,
+      "cps": 0,
+      "multiplier": 1,
+      "upgrades": {
+        "grandma": 0,
+        "robot": 0,
+        "factory": 0,
+        "alien": 0,
+        "lucky_67": false,
+        "golden_cookie": false,
+        "multiplier_x2": false
+      },
+      "lucky_67_active": false,
+      "lucky_67_multiplier": 1,
+      "last_tick": 1787140033.660809,
+      "achievements": [],
+      "player_name": null,
+      "player_emoji": "🎮",
+      "session_start": 1787140033.660809
+    },
+    "last_updated": "2026-08-19T11:47:13.662049"
+  }
+]
