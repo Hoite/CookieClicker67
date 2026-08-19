@@ -1,414 +1,281 @@
-"""
-MongoDB Database Manager for Cookie Clicker 67
-Handles all database operations with error handling and retry logic
-"""
+"""JSON-backed data manager for Cookie Clicker 67."""
 
-from pymongo import MongoClient
-from pymongo.errors import ConnectionFailure, DuplicateKeyError, PyMongoError
-from datetime import datetime, timedelta
+import json
 import logging
-import os
-from dotenv import load_dotenv
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 
-load_dotenv()
+from auth_utils import verify_password
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
+
 class DatabaseManager:
     def __init__(self):
-        self.connection_string = os.getenv('MONGODB_URI')
-        self.db_name = os.getenv('DB_NAME', 'cookie_clicker_67')
-        self.client = None
-        self.db = None
+        self.base_dir = Path(__file__).resolve().parent
+        self.leaderboard_path = self.base_dir / 'leaderboard.json'
+        self.users_path = self.base_dir / 'users.json'
+        self.user_games_path = self.base_dir / 'user_games.json'
+        self.game_stats_path = self.base_dir / 'game_stats.json'
+        self.game_cache_path = self.base_dir / 'game_cache.json'
+        self._initialize_storage()
 
-        if not self.connection_string:
-            logger.error("❌ MONGODB_URI not set in .env file")
-            raise ValueError("MONGODB_URI environment variable is required")
+    def _initialize_storage(self):
+        self._ensure_json_file(self.leaderboard_path, [])
+        self._ensure_json_file(self.users_path, [])
+        self._ensure_json_file(self.user_games_path, [])
+        self._ensure_json_file(self.game_stats_path, [])
+        self._ensure_json_file(self.game_cache_path, {})
 
-        self.connect()
+    def _ensure_json_file(self, path, default_value):
+        if not path.exists():
+            self._write_json(path, default_value)
 
-    def connect(self):
-        """Establish MongoDB connection with retry logic"""
+    def _read_json(self, path, default_value):
         try:
-            self.client = MongoClient(
-                self.connection_string,
-                serverSelectionTimeoutMS=5000,
-                connectTimeoutMS=10000,
-                retryWrites=True,
-                w='majority'
-            )
-            self.db = self.client[self.db_name]
-            self.db.command('ping')
-            logger.info("✅ Connected to MongoDB successfully")
-            self._setup_indexes()
-        except ConnectionFailure as e:
-            logger.error(f"❌ Failed to connect to MongoDB: {e}")
-            raise
+            with path.open('r', encoding='utf-8') as file_handle:
+                data = json.load(file_handle)
+            return data if data is not None else default_value
+        except (FileNotFoundError, json.JSONDecodeError):
+            self._write_json(path, default_value)
+            return default_value
 
-    def _setup_indexes(self):
-        """Create indexes for better query performance"""
-        try:
-            leaderboard = self.db['leaderboard']
-            leaderboard.create_index('cookies', name='cookies_idx')
-            leaderboard.create_index('timestamp', name='timestamp_idx')
-            leaderboard.create_index([('cookies', -1)], name='top_scores')
+    def _write_json(self, path, value):
+        with path.open('w', encoding='utf-8') as file_handle:
+            json.dump(value, file_handle, ensure_ascii=False, indent=2)
+            file_handle.write('\n')
 
-            users = self.db['users']
-            users.create_index('username', unique=True, name='username_idx')
+    def _sorted_scores(self, scores, sort_by='cookies'):
+        sort_map = {
+            'cookies': 'cookies',
+            'clicks': 'clicks',
+            'cps': 'cps',
+            'achievements': 'achievements',
+            'play_time': 'play_time',
+        }
+        key_name = sort_map.get(sort_by, 'cookies')
+        return sorted(scores, key=lambda entry: float(entry.get(key_name, 0) or 0), reverse=True)
 
-            user_games = self.db['user_games']
-            user_games.create_index('user_id', name='user_id_idx')
-
-            logger.info("✅ Database indexes created")
-        except Exception as e:
-            logger.error(f"⚠️ Error creating indexes: {e}")
-
-    def close(self):
-        """Close database connection"""
-        if self.client:
-            self.client.close()
-            logger.info("🔌 Disconnected from MongoDB")
-
-    # Leaderboard Operations
     def save_score(self, name, emoji, cookies, clicks, cps, achievements, play_time):
-        """Save or update score to leaderboard"""
-        try:
-            leaderboard = self.db['leaderboard']
-            entry = {
-                'name': name,
-                'emoji': emoji,
-                'cookies': int(cookies),
-                'clicks': int(clicks),
-                'cps': round(float(cps), 2),
-                'achievements': int(achievements),
-                'play_time': int(play_time),
-                'timestamp': datetime.utcnow(),
-            }
-            result = leaderboard.update_one(
-                {'name': name},
-                {'$set': entry},
-                upsert=True
-            )
-            logger.info(f"✅ Score saved for {name}: {cookies} cookies")
-            return result.upserted_id or name
-        except Exception as e:
-            logger.error(f"❌ Error saving score: {e}")
-            raise
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        entry = {
+            'name': name,
+            'emoji': emoji,
+            'cookies': int(cookies),
+            'clicks': int(clicks),
+            'cps': round(float(cps), 2),
+            'achievements': int(achievements),
+            'play_time': int(play_time),
+            'timestamp': datetime.utcnow().isoformat(),
+        }
+
+        updated = False
+        for index, score in enumerate(leaderboard):
+            if score.get('name') == name:
+                leaderboard[index] = entry
+                updated = True
+                break
+
+        if not updated:
+            leaderboard.append(entry)
+
+        self._write_json(self.leaderboard_path, self._sorted_scores(leaderboard, 'cookies'))
+        logger.info('✅ Score saved for %s: %s cookies', name, cookies)
+        return name
 
     def get_leaderboard(self, limit=10, sort_by='cookies', skip=0):
-        """Get leaderboard with sorting"""
-        try:
-            leaderboard = self.db['leaderboard']
-            sort_map = {
-                'cookies': [('cookies', -1)],
-                'clicks': [('clicks', -1)],
-                'cps': [('cps', -1)],
-                'achievements': [('achievements', -1)],
-                'play_time': [('play_time', -1)],
-            }
-            sort_order = sort_map.get(sort_by, [('cookies', -1)])
-
-            scores = list(
-                leaderboard.find()
-                .sort(sort_order)
-                .skip(skip)
-                .limit(limit)
-            )
-
-            for score in scores:
-                if '_id' in score:
-                    score['_id'] = str(score['_id'])
-
-            return scores
-        except Exception as e:
-            logger.error(f"❌ Error fetching leaderboard: {e}")
-            return []
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        sorted_scores = self._sorted_scores(leaderboard, sort_by)
+        return sorted_scores[skip:skip + limit]
 
     def search_leaderboard(self, username_query):
-        """Search leaderboard by username"""
-        try:
-            leaderboard = self.db['leaderboard']
-            scores = list(leaderboard.find(
-                {'name': {'$regex': username_query, '$options': 'i'}}
-            ).sort([('cookies', -1)]).limit(10))
-
-            for score in scores:
-                if '_id' in score:
-                    score['_id'] = str(score['_id'])
-
-            return scores
-        except Exception as e:
-            logger.error(f"❌ Error searching leaderboard: {e}")
-            return []
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        query = username_query.lower()
+        matches = [
+            score for score in leaderboard
+            if query in str(score.get('name', '')).lower()
+        ]
+        return self._sorted_scores(matches, 'cookies')[:10]
 
     def get_player_details(self, username):
-        """Get detailed player information"""
-        try:
-            leaderboard = self.db['leaderboard']
-            scores = list(leaderboard.find({'name': username}).sort([('timestamp', -1)]))
-
-            if not scores:
-                return None
-
-            for score in scores:
-                if '_id' in score:
-                    score['_id'] = str(score['_id'])
-
-            return {
-                'username': username,
-                'best_score': scores[0] if scores else None,
-                'total_games': len(scores),
-                'all_scores': scores,
-                'average_cookies': sum(s['cookies'] for s in scores) / len(scores) if scores else 0,
-                'total_achievements': sum(s['achievements'] for s in scores),
-            }
-        except Exception as e:
-            logger.error(f"❌ Error getting player details: {e}")
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        scores = [score for score in leaderboard if score.get('name') == username]
+        if not scores:
             return None
+
+        scores = sorted(scores, key=lambda score: score.get('timestamp', ''), reverse=True)
+        best_score = scores[0]
+        return {
+            'username': username,
+            'best_score': best_score,
+            'total_games': len(scores),
+            'all_scores': scores,
+            'average_cookies': sum(int(score.get('cookies', 0)) for score in scores) / len(scores),
+            'total_achievements': sum(int(score.get('achievements', 0)) for score in scores),
+        }
 
     def get_player_rank(self, cookies):
-        """Get player rank based on cookies"""
-        try:
-            leaderboard = self.db['leaderboard']
-            rank = leaderboard.count_documents({'cookies': {'$gt': cookies}}) + 1
-            return rank
-        except Exception as e:
-            logger.error(f"❌ Error calculating rank: {e}")
-            return 0
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        rank = sum(1 for score in leaderboard if int(score.get('cookies', 0)) > int(cookies)) + 1
+        return rank
 
     def get_top_players_count(self):
-        """Get total count of players on leaderboard"""
-        try:
-            leaderboard = self.db['leaderboard']
-            return leaderboard.count_documents({})
-        except Exception as e:
-            logger.error(f"❌ Error counting players: {e}")
-            return 0
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        return len(leaderboard)
 
-    # Game Stats Operations
     def save_game_stats(self, player_name, stats):
-        """Save detailed game statistics for a player"""
-        try:
-            game_stats = self.db['game_stats']
-            
-            stats_entry = {
-                'player_name': player_name,
-                'stats': stats,
-                'timestamp': datetime.utcnow(),
-                'updated_at': datetime.utcnow(),
-            }
-            
-            result = game_stats.update_one(
-                {'player_name': player_name},
-                {'$set': stats_entry},
-                upsert=True
-            )
-            logger.info(f"✅ Game stats saved for {player_name}")
-            return True
-        except Exception as e:
-            logger.error(f"❌ Error saving game stats: {e}")
-            return False
+        game_stats = self._read_json(self.game_stats_path, [])
+        entry = {
+            'player_name': player_name,
+            'stats': stats,
+            'timestamp': datetime.utcnow().isoformat(),
+            'updated_at': datetime.utcnow().isoformat(),
+        }
+
+        for index, item in enumerate(game_stats):
+            if item.get('player_name') == player_name:
+                game_stats[index] = entry
+                break
+        else:
+            game_stats.append(entry)
+
+        self._write_json(self.game_stats_path, game_stats)
+        return True
 
     def get_game_stats(self, player_name):
-        """Get game statistics for a player"""
-        try:
-            game_stats = self.db['game_stats']
-            stats = game_stats.find_one({'player_name': player_name})
-            if stats:
-                if '_id' in stats:
-                    stats['_id'] = str(stats['_id'])
-            return stats
-        except Exception as e:
-            logger.error(f"❌ Error fetching game stats: {e}")
-            return None
+        game_stats = self._read_json(self.game_stats_path, [])
+        for stats in game_stats:
+            if stats.get('player_name') == player_name:
+                return stats
+        return None
 
-    # Session/Cache Operations
     def cache_game_state(self, session_id, state):
-        """Cache current game state (for recovery)"""
-        try:
-            cache = self.db['game_cache']
-            cache.update_one(
-                {'session_id': session_id},
-                {
-                    '$set': {
-                        'state': state,
-                        'timestamp': datetime.utcnow(),
-                        'expires_at': datetime.utcnow() + timedelta(days=7)
-                    }
-                },
-                upsert=True
-            )
-            logger.info(f"✅ Game state cached for session {session_id}")
-        except Exception as e:
-            logger.error(f"❌ Error caching game state: {e}")
+        cache = self._read_json(self.game_cache_path, {})
+        cache[session_id] = {
+            'state': state,
+            'timestamp': datetime.utcnow().isoformat(),
+            'expires_at': (datetime.utcnow().timestamp() + 7 * 24 * 60 * 60),
+        }
+        self._write_json(self.game_cache_path, cache)
 
     def get_cached_game_state(self, session_id):
-        """Retrieve cached game state"""
-        try:
-            cache = self.db['game_cache']
-            cached = cache.find_one({'session_id': session_id})
-            if cached and cached.get('expires_at') > datetime.utcnow():
-                if '_id' in cached:
-                    cached['_id'] = str(cached['_id'])
-                return cached.get('state')
-            return None
-        except Exception as e:
-            logger.error(f"❌ Error retrieving cached state: {e}")
+        cache = self._read_json(self.game_cache_path, {})
+        cached = cache.get(session_id)
+        if not cached:
             return None
 
-    # Analytics
+        expires_at = cached.get('expires_at', 0)
+        if expires_at and float(expires_at) > datetime.utcnow().timestamp():
+            return cached.get('state')
+        return None
+
     def get_top_achievements(self, limit=10):
-        """Get most common achievements"""
-        try:
-            leaderboard = self.db['leaderboard']
-            pipeline = [
-                {'$sort': {'achievements': -1}},
-                {'$limit': limit},
-                {'$project': {'name': 1, 'emoji': 1, 'achievements': 1}}
-            ]
-            results = list(leaderboard.aggregate(pipeline))
-            for result in results:
-                if '_id' in result:
-                    result['_id'] = str(result['_id'])
-            return results
-        except Exception as e:
-            logger.error(f"❌ Error fetching top achievements: {e}")
-            return []
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        top_scores = sorted(
+            leaderboard,
+            key=lambda score: int(score.get('achievements', 0)),
+            reverse=True,
+        )[:limit]
+        return [{
+            'name': item.get('name'),
+            'emoji': item.get('emoji'),
+            'achievements': item.get('achievements', 0),
+        } for item in top_scores]
 
     def get_stats_summary(self):
-        """Get overall game statistics"""
-        try:
-            leaderboard = self.db['leaderboard']
-            pipeline = [
-                {
-                    '$group': {
-                        '_id': None,
-                        'total_players': {'$sum': 1},
-                        'avg_cookies': {'$avg': '$cookies'},
-                        'avg_clicks': {'$avg': '$clicks'},
-                        'total_cookies': {'$sum': '$cookies'},
-                        'highest_cookies': {'$max': '$cookies'},
-                        'avg_play_time': {'$avg': '$play_time'}
-                    }
-                }
-            ]
-            result = list(leaderboard.aggregate(pipeline))
-            if result:
-                summary = result[0]
-                if '_id' in summary:
-                    summary['_id'] = str(summary['_id'])
-                return summary
+        leaderboard = self._read_json(self.leaderboard_path, [])
+        if not leaderboard:
             return None
-        except Exception as e:
-            logger.error(f"❌ Error fetching stats summary: {e}")
-            return None
+
+        total_players = len(leaderboard)
+        avg_cookies = sum(int(item.get('cookies', 0)) for item in leaderboard) / total_players
+        avg_clicks = sum(int(item.get('clicks', 0)) for item in leaderboard) / total_players
+        total_cookies = sum(int(item.get('cookies', 0)) for item in leaderboard)
+        highest_cookies = max(int(item.get('cookies', 0)) for item in leaderboard)
+        avg_play_time = sum(int(item.get('play_time', 0)) for item in leaderboard) / total_players
+
+        return {
+            'total_players': total_players,
+            'avg_cookies': round(avg_cookies, 2),
+            'avg_clicks': round(avg_clicks, 2),
+            'total_cookies': total_cookies,
+            'highest_cookies': highest_cookies,
+            'avg_play_time': round(avg_play_time, 2),
+        }
 
     def health_check(self):
-        """Check database connection health"""
-        try:
-            self.db.command('ping')
-            return True
-        except Exception as e:
-            logger.error(f"❌ Database health check failed: {e}")
-            return False
+        return True
 
-    # User Management Operations
     def create_user(self, username, password_hash, emoji='🎮'):
-        """Create new user account"""
-        try:
-            users = self.db['users']
-            user_doc = {
-                'username': username,
-                'password_hash': password_hash,
-                'emoji': emoji,
-                'created_at': datetime.utcnow(),
-            }
-            result = users.update_one(
-                {'username': username},
-                {'$set': user_doc},
-                upsert=True
-            )
-            user_id = result.upserted_id or users.find_one({'username': username})['_id']
-            logger.info(f"✅ User created: {username}")
-            return str(user_id)
-        except Exception as e:
-            logger.error(f"❌ Error creating user: {e}")
-            raise
+        users = self._read_json(self.users_path, [])
+        for user in users:
+            if user.get('username') == username:
+                raise ValueError('Username already taken')
+
+        user_id = uuid4().hex
+        user = {
+            '_id': user_id,
+            'username': username,
+            'password_hash': password_hash,
+            'emoji': emoji,
+            'created_at': datetime.utcnow().isoformat(),
+        }
+        users.append(user)
+        self._write_json(self.users_path, users)
+        logger.info('✅ User created: %s', username)
+        return user_id
 
     def get_user(self, username):
-        """Get user by username"""
-        try:
-            users = self.db['users']
-            user = users.find_one({'username': username})
-            if user:
-                user['_id'] = str(user['_id'])
-            return user
-        except Exception as e:
-            logger.error(f"❌ Error fetching user: {e}")
-            return None
+        users = self._read_json(self.users_path, [])
+        for user in users:
+            if user.get('username') == username:
+                return user
+        return None
 
     def user_exists(self, username):
-        """Check if username exists"""
-        try:
-            users = self.db['users']
-            return users.find_one({'username': username}) is not None
-        except Exception as e:
-            logger.error(f"❌ Error checking user existence: {e}")
-            return False
+        return self.get_user(username) is not None
 
     def save_user_game_state(self, user_id, game_state):
-        """Save user's game state"""
-        try:
-            user_games = self.db['user_games']
-            result = user_games.update_one(
-                {'user_id': str(user_id)},
-                {
-                    '$set': {
-                        'game_state': game_state,
-                        'last_updated': datetime.utcnow(),
-                    }
-                },
-                upsert=True
-            )
-            logger.info(f"✅ Game state saved for user {user_id}")
-            return True
-        except Exception as e:
-            logger.error(f"❌ Error saving game state: {e}")
-            return False
+        user_games = self._read_json(self.user_games_path, [])
+        for index, entry in enumerate(user_games):
+            if entry.get('user_id') == str(user_id):
+                user_games[index] = {
+                    'user_id': str(user_id),
+                    'game_state': game_state,
+                    'last_updated': datetime.utcnow().isoformat(),
+                }
+                break
+        else:
+            user_games.append({
+                'user_id': str(user_id),
+                'game_state': game_state,
+                'last_updated': datetime.utcnow().isoformat(),
+            })
+
+        self._write_json(self.user_games_path, user_games)
+        return True
 
     def load_user_game_state(self, user_id):
-        """Load user's game state"""
-        try:
-            user_games = self.db['user_games']
-            game_doc = user_games.find_one({'user_id': str(user_id)})
-            if game_doc:
-                return game_doc.get('game_state')
-            return None
-        except Exception as e:
-            logger.error(f"❌ Error loading game state: {e}")
+        user_games = self._read_json(self.user_games_path, [])
+        for entry in user_games:
+            if entry.get('user_id') == str(user_id):
+                return entry.get('game_state')
+        return None
+
+    def authenticate_user(self, username, password):
+        user = self.get_user(username)
+        if not user:
+            logger.warning('⚠️ Login attempt for non-existent user: %s', username)
             return None
 
-    def authenticate_user(self, username, password_hash):
-        """Authenticate user by verifying password hash"""
-        try:
-            users = self.db['users']
-            user = users.find_one({'username': username})
-            if not user:
-                logger.warning(f"⚠️ Login attempt for non-existent user: {username}")
-                return None
+        if verify_password(password, user.get('password_hash', '')):
+            logger.info('✅ User authenticated: %s', username)
+            return user
 
-            from auth_utils import verify_password
-            if verify_password(password_hash, user['password_hash']):
-                logger.info(f"✅ User authenticated: {username}")
-                user['_id'] = str(user['_id'])
-                return user
-            else:
-                logger.warning(f"⚠️ Failed login for user: {username}")
-                return None
-        except Exception as e:
-            logger.error(f"❌ Error authenticating user: {e}")
-            return None
+        logger.warning('⚠️ Failed login for user: %s', username)
+        return None
 
 
 db_manager = DatabaseManager()

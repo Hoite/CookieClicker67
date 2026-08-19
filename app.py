@@ -4,12 +4,7 @@ from datetime import datetime
 import time
 import os
 
-try:
-    from db_manager import db_manager
-except Exception as e:
-    print(f"❌ Database connection failed: {e}")
-    print("Make sure MONGODB_URI is set in .env file")
-    raise
+from db_manager import db_manager
 
 from auth_utils import (
     hash_password, verify_password, generate_jwt_token, verify_jwt_token,
@@ -17,7 +12,7 @@ from auth_utils import (
 )
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key')
+app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key-change-in-production-please-use-32chars')
 
 UPGRADE_COSTS = {
     'grandma': 15,
@@ -150,21 +145,11 @@ def login():
         if not user:
             return jsonify({'error': 'Invalid credentials'}), 401
 
-        import sys
-        print(f"DEBUG: User authenticated: {user}", file=sys.stderr)
-
         token = generate_jwt_token(user['_id'], username)
-        print(f"DEBUG: Token generated: {token[:20]}...", file=sys.stderr)
-
         response = jsonify({'user_id': user['_id'], 'username': username, 'emoji': user.get('emoji', '🎮')})
         response.set_cookie('auth_token', token, max_age=7*24*60*60, httponly=True)
-        print(f"DEBUG: Response ready", file=sys.stderr)
         return response
     except Exception as e:
-        import sys
-        import traceback
-        print(f"ERROR: {type(e).__name__}: {e}", file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/auth/logout', methods=['POST'])

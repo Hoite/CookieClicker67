@@ -1,0 +1,23 @@
+[
+  {
+    "_id": "9f7b18645da64801b7013ad995dfb63c",
+    "username": "alice",
+    "password_hash": "$2b$12$ChuGG.1.NdxVfp1e7.j5NeTgCu/jRvdeh.Q611MweQqqzo7JdMBgm",
+    "emoji": "??",
+    "created_at": "2026-08-19T11:39:09.130075"
+  },
+  {
+    "_id": "0b2979ec80f84ddfb984500b1740610a",
+    "username": "bob",
+    "password_hash": "$2b$12$572tCLKcxVI0HQcJY2SnJOgew4No9iSb8FpcOm0.VpTffnno.NVYa",
+    "emoji": "??",
+    "created_at": "2026-08-19T11:46:54.461326"
+  },
+  {
+    "_id": "b9e44ecf2ca5406a96e9960616568f37",
+    "username": "charlie",
+    "password_hash": "$2b$12$TyiRQf3pi3AY2RkUFrLHpOjXb87jGqrPYduT6UZACv3GfN0EDWnXm",
+    "emoji": "??",
+    "created_at": "2026-08-19T11:47:13.660808"
+  }
+]
